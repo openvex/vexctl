@@ -138,27 +138,8 @@ to preserve the original file, specify it using the --file flag:
 				return err
 			}
 
-			// Grab the last date to update missing dates in the statements.
-			docLastDate := doc.Timestamp
-			if doc.LastUpdated != nil {
-				docLastDate = doc.LastUpdated
-			}
-
-			// Check that dates in statements are newer and
-			// propagate the document's date to older statements
-			for i := range doc.Statements {
-				if doc.Statements[i].LastUpdated != nil && doc.Statements[i].LastUpdated.After(t) {
-					return fmt.Errorf(
-						"date cannot be older than other statements' last update (found older date in #%d)", i,
-					)
-				}
-				if doc.Statements[i].Timestamp == nil {
-					doc.Statements[i].Timestamp = docLastDate
-				} else if doc.Statements[i].Timestamp.After(t) {
-					return fmt.Errorf(
-						"date cannot be older than other statements (found older date in #%d)", i,
-					)
-				}
+			if err := pinStatementDates(doc, t); err != nil {
+				return err
 			}
 
 			doc.LastUpdated = &t
@@ -200,4 +181,37 @@ func validateDocAndStatementForAdd(doc *vex.VEX, s *vex.Statement, t time.Time) 
 	}
 
 	return errors.Join(upErr, oldErr, newErr)
+}
+
+// pinStatementDates checks that no statement in the document is dated after t
+// and gives each statement that has no timestamp of its own the date it
+// inherits from the document, so that the statements already in the document
+// keep their dates when the document gets a new last_updated date.
+//
+// A statement inherits the document's timestamp, not its last_updated date:
+// see "Inheritance Flow" and "Updating Statements with Inherited Data" in the
+// OpenVEX specification.
+func pinStatementDates(doc *vex.VEX, t time.Time) error {
+	inherited := doc.Timestamp
+	if inherited == nil {
+		// A document should always have a timestamp. If it has none, the
+		// date of its last update is the closest one there is.
+		inherited = doc.LastUpdated
+	}
+
+	for i := range doc.Statements {
+		if doc.Statements[i].LastUpdated != nil && doc.Statements[i].LastUpdated.After(t) {
+			return fmt.Errorf(
+				"date cannot be older than other statements' last update (found older date in #%d)", i,
+			)
+		}
+		if doc.Statements[i].Timestamp == nil {
+			doc.Statements[i].Timestamp = inherited
+		} else if doc.Statements[i].Timestamp.After(t) {
+			return fmt.Errorf(
+				"date cannot be older than other statements (found older date in #%d)", i,
+			)
+		}
+	}
+	return nil
 }
